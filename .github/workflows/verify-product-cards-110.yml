@@ -1,0 +1,42 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+name: Verify product cards for issue 110
+on:
+  push:
+    branches: [verify/product-cards-110]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: ${{ matrix.suite }} (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {python: "3.11", suite: test}
+          - {python: "3.12", suite: check}
+          - {python: "3.12", suite: packaging}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: 3b7108b7346057ad4f9572388facf277afe1600b
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86
+        with:
+          enable-cache: false
+          python-version: ${{ matrix.python }}
+      - run: uv sync --frozen
+      - if: matrix.suite == 'check'
+        run: |
+          bash scripts/check_license_headers.sh
+          make test-arch
+          make check
+      - if: matrix.suite == 'test'
+        run: make test
+      - if: matrix.suite == 'packaging'
+        run: make test-packaging
