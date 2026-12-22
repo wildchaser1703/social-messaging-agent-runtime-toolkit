@@ -1,0 +1,61 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+name: Verify DLQ change 113
+on:
+  push:
+    branches: [verify/113-dlq]
+permissions:
+  contents: read
+env:
+  CANDIDATE: 8d9ce09c37f594f7b57dcbd6e1e8ce013b2ab01a
+  CHECKPOINT_DISABLE: '1'
+  AWS_EC2_METADATA_DISABLED: 'true'
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [python311, python312, terraform, minimum, upgrade]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 20
+      - name: Check the exact proposed commit without the fork-only workflow
+        run: |
+          cp verify_dlq_113.py "$RUNNER_TEMP/upgrade.py"
+          git checkout --detach "$CANDIDATE"
+          git diff --check "$CANDIDATE^" "$CANDIDATE"
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86
+        if: matrix.task != 'minimum' && matrix.task != 'upgrade'
+        with:
+          python-version: ${{ matrix.task == 'python311' && '3.11' || '3.12' }}
+          enable-cache: false
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd
+        if: matrix.task != 'python311' && matrix.task != 'python312'
+        with:
+          terraform_version: ${{ matrix.task == 'minimum' && '1.7.5' || '1.11.4' }}
+          terraform_wrapper: false
+      - name: Check the package and non-slow suite
+        if: startsWith(matrix.task, 'python')
+        run: |
+          bash scripts/check_license_headers.sh
+          uv sync --frozen
+          make check
+      - name: Validate Terraform roots, run mock plans and hardening suite
+        if: matrix.task == 'terraform'
+        env:
+          SOCIALAGENT_REQUIRE_TERRAFORM: '1'
+        run: |
+          terraform fmt -check -recursive
+          make tf-validate
+          uv run --frozen pytest -q -p no:cacheprovider tests/test_terraform_hardening.py
+      - name: Validate on minimum Terraform
+        if: matrix.task == 'minimum'
+        run: make tf-validate-roots
+      - name: Plan against synthetic existing SQS state with the AWS provider
+        if: matrix.task == 'upgrade'
+        run: python3 "$RUNNER_TEMP/upgrade.py"
